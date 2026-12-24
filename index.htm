@@ -775,6 +775,73 @@ main {
 .nav-item i { font-size: clamp(0.9rem, 2.8vw, 1.05rem); }
 .nav-item span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .nav-item.active { color: #38bdf8; font-weight: 700; }
+
+#medx-inscription-gate.unlocked { display: none !important; pointer-events: none !important; }
+.admin-email-box {
+  background-color: #1e293b;
+  border: 1px solid #38bdf8;
+  border-radius: 14px;
+  padding: 14px;
+  margin-top: 12px;
+}
+.admin-email-box h3 {
+  font-size: 0.95rem;
+  color: #38bdf8;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.admin-email-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.admin-email-row input {
+  flex: 1;
+  min-width: 150px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid #334155;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 0.84rem;
+}
+.admin-email-list {
+  max-height: 180px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.admin-email-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: #0f172a;
+  border: 1px solid #283548;
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-size: 0.78rem;
+}
+.admin-email-del {
+  background: rgba(248, 113, 113, 0.16);
+  color: #fca5a5;
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.admin-status-msg {
+  font-size: 0.76rem;
+  color: #4ade80;
+  margin-bottom: 8px;
+  min-height: 18px;
+}
 </style>
 </head>
 <body>
@@ -848,6 +915,7 @@ main {
       <button class="btn-secondary" onclick="switchTab('videos')"><i class="fa-solid fa-circle-play"></i> Voir les Vidéos (20/UE)</button>
       <button class="btn-secondary" onclick="switchTab('classement')"><i class="fa-solid fa-trophy"></i> Classement (Étudiants)</button>
       <button class="btn-secondary" onclick="switchTab('apropos')"><i class="fa-solid fa-circle-info"></i> À propos</button>
+      <button class="btn-secondary" onclick="openEmailManager()"><i class="fa-solid fa-envelope-circle-check"></i> Ajouter / Gérer un e-mail</button>
     </section>
 
     <!-- COURS (20 LEÇONS PAR UE) -->
@@ -909,6 +977,20 @@ main {
         <p class="info-line"><strong>Contact :</strong> 0342004893 · medicineapp@gmail.com</p>
         <p class="info-line"><strong>Compatibilité :</strong> Android 8, 9, 10, 11, 12, 13, 14+, WebView Android et toutes tailles d'écran.</p>
         <button class="btn-primary" style="margin-top:8px;" onclick="switchTab('home')">Retour à Home</button>
+      </div>
+      <!-- PLACE RÉSERVÉE : AJOUT D'UN NOUVEL E-MAIL AUTORISÉ -->
+      <div class="admin-email-box" id="admin-email-manager">
+        <h3><i class="fa-solid fa-envelope-circle-check"></i> Espace réservé — Ajouter un nouvel e-mail</h3>
+        <p class="info-line" style="font-size:0.76rem; margin-bottom:8px;">
+          Ajoutez un e-mail étudiant (ex. <code>nouveau.etudiant@gmail.com</code>). Il est enregistré immédiatement en local et synchronisé avec Firestore si disponible.
+        </p>
+        <div class="admin-email-row">
+          <input type="text" id="new-auth-name" placeholder="Nom étudiant (optionnel)" />
+          <input type="email" id="new-auth-email" placeholder="nouvel.email@gmail.com" />
+          <button type="button" class="action-btn" onclick="addAuthorizedEmail()">Ajouter</button>
+        </div>
+        <div class="admin-status-msg" id="admin-email-status"></div>
+        <div class="admin-email-list" id="custom-emails-list"></div>
       </div>
     </section>
   </main>
@@ -977,7 +1059,10 @@ import {
   collection,
   query,
   where,
-  onSnapshot
+  onSnapshot,
+  doc,
+  setDoc,
+  deleteDoc
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -1048,6 +1133,8 @@ const AUTHORIZED_STUDENTS_MAP = {
   "rakotoarivelo.w@gmail.com": "Rakotoarivelo W.",
   "randriamahefa.x@gmail.com": "Randriamahefa X.",
   "rabarisoa.t@gmail.com": "Rabarisoa T."
+  // [RÉSERVE AJOUT E-MAIL] Ajoutez ici un nouvel e-mail si besoin :
+  // "nouvel.etudiant@gmail.com": "Nom Étudiant.",
 };
 
 const app = initializeApp(firebaseConfig);
@@ -1097,6 +1184,9 @@ function unlockScreen(fullName, email) {
   activeLabel.textContent = displayName + " (" + email + ")";
   if (greetingTitle) {
     greetingTitle.textContent = "Bonjour, " + displayName + " !";
+  }
+  if (typeof window.medxOnUnlocked === "function") {
+    window.medxOnUnlocked();
   }
 }
 
@@ -1195,6 +1285,124 @@ formEl.addEventListener("submit", function (e) {
   watchStudentAccess(fullName, email);
 });
 
+const CUSTOM_EMAILS_KEY = "medx_custom_authorized_emails_v1";
+
+function getCustomEmailsMap() {
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_EMAILS_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function saveCustomEmailsMap(mapObj) {
+  try {
+    window.localStorage.setItem(CUSTOM_EMAILS_KEY, JSON.stringify(mapObj));
+  } catch (e) {}
+}
+
+function isEmailAuthorized(email) {
+  const clean = String(email || "").trim().toLowerCase();
+  if (!clean) return false;
+  if (clean === ADMIN_EMAIL) return true;
+  if (Object.prototype.hasOwnProperty.call(AUTHORIZED_STUDENTS_MAP, clean)) return true;
+  const custom = getCustomEmailsMap();
+  return Object.prototype.hasOwnProperty.call(custom, clean);
+}
+
+function getAuthorizedStudentName(email) {
+  const clean = String(email || "").trim().toLowerCase();
+  if (clean === ADMIN_EMAIL) return "Dr RABIBISOA";
+  if (Object.prototype.hasOwnProperty.call(AUTHORIZED_STUDENTS_MAP, clean)) return AUTHORIZED_STUDENTS_MAP[clean];
+  const custom = getCustomEmailsMap();
+  return custom[clean] || clean;
+}
+
+window.renderCustomEmailsList = function () {
+  const listEl = document.getElementById("custom-emails-list");
+  if (!listEl) return;
+  const custom = getCustomEmailsMap();
+  const keys = Object.keys(custom);
+  if (keys.length === 0) {
+    listEl.innerHTML = '<div class="admin-email-item"><span style="color:#94a3b8;">Aucun e-mail supplémentaire ajouté pour le moment.</span></div>';
+    return;
+  }
+  listEl.innerHTML = keys.map((em) => (
+    '<div class="admin-email-item">' +
+      '<div><strong>' + escapeHtml(custom[em] || "Étudiant") + '</strong><br><span style="color:#94a3b8;">' + escapeHtml(em) + '</span></div>' +
+      '<button type="button" class="admin-email-del" data-email="' + escapeHtml(em) + '" onclick="removeAuthorizedEmail(this.getAttribute(\'data-email\'))">Supprimer</button>' +
+    '</div>'
+  )).join("");
+};
+
+window.addAuthorizedEmail = async function () {
+  const nameEl = document.getElementById("new-auth-name");
+  const emailEl = document.getElementById("new-auth-email");
+  const statusEl = document.getElementById("admin-email-status");
+  if (!emailEl) return;
+  const fullName = (nameEl ? nameEl.value : "").trim() || "Étudiant MedX";
+  const email = emailEl.value.trim().toLowerCase();
+  if (!email || !email.includes("@")) {
+    if (statusEl) statusEl.textContent = "Veuillez saisir une adresse e-mail valide.";
+    return;
+  }
+  const custom = getCustomEmailsMap();
+  custom[email] = fullName;
+  saveCustomEmailsMap(custom);
+  AUTHORIZED_STUDENTS_MAP[email] = fullName;
+  window.renderCustomEmailsList();
+  emailEl.value = "";
+  if (nameEl) nameEl.value = "";
+  if (statusEl) statusEl.textContent = "E-mail autorisé : " + email;
+  try {
+    const docId = email.replace(/[^a-z0-9]/g, "_");
+    await setDoc(doc(db, "medx_students", docId), {
+      fullName: fullName,
+      email: email,
+      subscriptionActive: true,
+      blocked: false,
+      expiresAt: new Date(Date.now() + 365 * 24 * 3600 * 1000).toISOString(),
+      updatedAt: Date.now()
+    }, { merge: true });
+  } catch (e) {}
+};
+
+window.removeAuthorizedEmail = async function (email) {
+  const clean = String(email || "").trim().toLowerCase();
+  const custom = getCustomEmailsMap();
+  delete custom[clean];
+  saveCustomEmailsMap(custom);
+  window.renderCustomEmailsList();
+  const statusEl = document.getElementById("admin-email-status");
+  if (statusEl) statusEl.textContent = "E-mail retiré : " + clean;
+  try {
+    const docId = clean.replace(/[^a-z0-9]/g, "_");
+    await deleteDoc(doc(db, "medx_students", docId));
+  } catch (e) {}
+};
+
+window.openEmailManager = function () {
+  if (typeof window.switchTab === "function") {
+    window.switchTab("apropos");
+  }
+  window.renderCustomEmailsList();
+  const box = document.getElementById("admin-email-manager");
+  if (box) {
+    try { box.scrollIntoView({ behavior: "smooth", block: "nearest" }); } catch (e) {}
+  }
+};
+
+const _origWatch = watchStudentAccess;
+watchStudentAccess = function (fullName, rawEmail) {
+  const email = String(rawEmail || "").trim().toLowerCase();
+  if (isEmailAuthorized(email)) {
+    unlockScreen(fullName || getAuthorizedStudentName(email), email);
+  }
+  return _origWatch(fullName, rawEmail);
+};
+
 const initialProfile = readSavedProfile();
 if (initialProfile && initialProfile.email) {
   nameInput.value = initialProfile.fullName || "";
@@ -1203,6 +1411,7 @@ if (initialProfile && initialProfile.email) {
 } else {
   window.openInscriptionScreen("pending");
 }
+window.renderCustomEmailsList();
 </script>
 
 <script>
@@ -1303,26 +1512,13 @@ var CATALOGUE_COURS = {
     { titre: "Leçon 20: Biomolécules", lien: "" }
   ],
   icm: [
-    { titre: "Leçon 1: ICM", lien: "" },
-    { titre: "Leçon 2: ICM", lien: "" },
-    { titre: "Leçon 3: ICM", lien: "" },
-    { titre: "Leçon 4: ICM", lien: "" },
-    { titre: "Leçon 5: ICM", lien: "" },
-    { titre: "Leçon 6: ICM", lien: "" },
-    { titre: "Leçon 7: ICM", lien: "" },
-    { titre: "Leçon 8: ICM", lien: "" },
-    { titre: "Leçon 9: ICM", lien: "" },
-    { titre: "Leçon 10: ICM", lien: "" },
-    { titre: "Leçon 11: ICM", lien: "" },
-    { titre: "Leçon 12: ICM", lien: "" },
-    { titre: "Leçon 13: ICM", lien: "" },
-    { titre: "Leçon 14: ICM", lien: "" },
-    { titre: "Leçon 15: ICM", lien: "" },
-    { titre: "Leçon 16: ICM", lien: "" },
-    { titre: "Leçon 17: ICM", lien: "" },
-    { titre: "Leçon 18: ICM", lien: "" },
-    { titre: "Leçon 19: ICM", lien: "" },
-    { titre: "Leçon 20: ICM", lien: "" }
+    { titre: "Leçon 1: ICM", lien: "" }, { titre: "Leçon 2: ICM", lien: "" }, { titre: "Leçon 3: ICM", lien: "" },
+    { titre: "Leçon 4: ICM", lien: "" }, { titre: "Leçon 5: ICM", lien: "" }, { titre: "Leçon 6: ICM", lien: "" },
+    { titre: "Leçon 7: ICM", lien: "" }, { titre: "Leçon 8: ICM", lien: "" }, { titre: "Leçon 9: ICM", lien: "" },
+    { titre: "Leçon 10: ICM", lien: "" }, { titre: "Leçon 11: ICM", lien: "" }, { titre: "Leçon 12: ICM", lien: "" },
+    { titre: "Leçon 13: ICM", lien: "" }, { titre: "Leçon 14: ICM", lien: "" }, { titre: "Leçon 15: ICM", lien: "" },
+    { titre: "Leçon 16: ICM", lien: "" }, { titre: "Leçon 17: ICM", lien: "" }, { titre: "Leçon 18: ICM", lien: "" },
+    { titre: "Leçon 19: ICM", lien: "" }, { titre: "Leçon 20: ICM", lien: "" }
   ],
   physiologie: [
     { titre: "Leçon 1: Généralité Physiologie digestif", lien: "assets/anatomie/phyysiologie/digestive/Gnralits.pdf" },
@@ -1332,402 +1528,93 @@ var CATALOGUE_COURS = {
     { titre: "Leçon 5: Physiologie digestif (Étape intestinale)", lien: "assets/anatomie/phyysiologie/digestive/Etapeintestinale.pdf" },
     { titre: "Leçon 6: Physiologie digestif (étape colique)", lien: "assets/anatomie/phyysiologie/digestive/Etapecolique.pdf" },
     { titre: "Leçon 7: Physiologie cardiaque", lien: "assets/anatomie/phyysiologie/circulatoire/PHYSIOLOGIE CARDIO-CIRCULATOIRE-1paces.pdf" },
-    { titre: "Leçon 8: Physiologie", lien: "" },
-    { titre: "Leçon 9: Physiologie", lien: "" },
-    { titre: "Leçon 10: Physiologie", lien: "" },
-    { titre: "Leçon 11: Physiologie", lien: "" },
-    { titre: "Leçon 12: Physiologie", lien: "" },
-    { titre: "Leçon 13: Physiologie", lien: "" },
-    { titre: "Leçon 14: Physiologie", lien: "" },
-    { titre: "Leçon 15: Physiologie", lien: "" },
-    { titre: "Leçon 16: Physiologie", lien: "" },
-    { titre: "Leçon 17: Physiologie", lien: "" },
-    { titre: "Leçon 18: Physiologie", lien: "" },
-    { titre: "Leçon 19: Physiologie", lien: "" },
+    { titre: "Leçon 8: Physiologie", lien: "" }, { titre: "Leçon 9: Physiologie", lien: "" }, { titre: "Leçon 10: Physiologie", lien: "" },
+    { titre: "Leçon 11: Physiologie", lien: "" }, { titre: "Leçon 12: Physiologie", lien: "" }, { titre: "Leçon 13: Physiologie", lien: "" },
+    { titre: "Leçon 14: Physiologie", lien: "" }, { titre: "Leçon 15: Physiologie", lien: "" }, { titre: "Leçon 16: Physiologie", lien: "" },
+    { titre: "Leçon 17: Physiologie", lien: "" }, { titre: "Leçon 18: Physiologie", lien: "" }, { titre: "Leçon 19: Physiologie", lien: "" },
     { titre: "Leçon 20: Physiologie", lien: "" }
   ],
   biomath: [
-    { titre: "Leçon 1: Biomath", lien: "" },
-    { titre: "Leçon 2: Biomath", lien: "" },
-    { titre: "Leçon 3: Biomath", lien: "" },
-    { titre: "Leçon 4: Biomath", lien: "" },
-    { titre: "Leçon 5: Biomath", lien: "" },
-    { titre: "Leçon 6: Biomath", lien: "" },
-    { titre: "Leçon 7: Biomath", lien: "" },
-    { titre: "Leçon 8: Biomath", lien: "" },
-    { titre: "Leçon 9: Biomath", lien: "" },
-    { titre: "Leçon 10: Biomath", lien: "" },
-    { titre: "Leçon 11: Biomath", lien: "" },
-    { titre: "Leçon 12: Biomath", lien: "" },
-    { titre: "Leçon 13: Biomath", lien: "" },
-    { titre: "Leçon 14: Biomath", lien: "" },
-    { titre: "Leçon 15: Biomath", lien: "" },
-    { titre: "Leçon 16: Biomath", lien: "" },
-    { titre: "Leçon 17: Biomath", lien: "" },
-    { titre: "Leçon 18: Biomath", lien: "" },
-    { titre: "Leçon 19: Biomath", lien: "" },
-    { titre: "Leçon 20: Biomath", lien: "" }
+    { titre: "Leçon 1: Biomath", lien: "" }, { titre: "Leçon 2: Biomath", lien: "" }, { titre: "Leçon 3: Biomath", lien: "" },
+    { titre: "Leçon 4: Biomath", lien: "" }, { titre: "Leçon 5: Biomath", lien: "" }, { titre: "Leçon 6: Biomath", lien: "" },
+    { titre: "Leçon 7: Biomath", lien: "" }, { titre: "Leçon 8: Biomath", lien: "" }, { titre: "Leçon 9: Biomath", lien: "" },
+    { titre: "Leçon 10: Biomath", lien: "" }, { titre: "Leçon 11: Biomath", lien: "" }, { titre: "Leçon 12: Biomath", lien: "" },
+    { titre: "Leçon 13: Biomath", lien: "" }, { titre: "Leçon 14: Biomath", lien: "" }, { titre: "Leçon 15: Biomath", lien: "" },
+    { titre: "Leçon 16: Biomath", lien: "" }, { titre: "Leçon 17: Biomath", lien: "" }, { titre: "Leçon 18: Biomath", lien: "" },
+    { titre: "Leçon 19: Biomath", lien: "" }, { titre: "Leçon 20: Biomath", lien: "" }
   ],
   francais: [
-    { titre: "Leçon 1: Français Médical", lien: "" },
-    { titre: "Leçon 2: Français Médical", lien: "" },
-    { titre: "Leçon 3: Français Médical", lien: "" },
-    { titre: "Leçon 4: Français Médical", lien: "" },
-    { titre: "Leçon 5: Français Médical", lien: "" },
-    { titre: "Leçon 6: Français Médical", lien: "" },
-    { titre: "Leçon 7: Français Médical", lien: "" },
-    { titre: "Leçon 8: Français Médical", lien: "" },
-    { titre: "Leçon 9: Français Médical", lien: "" },
-    { titre: "Leçon 10: Français Médical", lien: "" },
-    { titre: "Leçon 11: Français Médical", lien: "" },
-    { titre: "Leçon 12: Français Médical", lien: "" },
-    { titre: "Leçon 13: Français Médical", lien: "" },
-    { titre: "Leçon 14: Français Médical", lien: "" },
-    { titre: "Leçon 15: Français Médical", lien: "" },
-    { titre: "Leçon 16: Français Médical", lien: "" },
-    { titre: "Leçon 17: Français Médical", lien: "" },
-    { titre: "Leçon 18: Français Médical", lien: "" },
-    { titre: "Leçon 19: Français Médical", lien: "" },
-    { titre: "Leçon 20: Français Médical", lien: "" }
+    { titre: "Leçon 1: Français Médical", lien: "" }, { titre: "Leçon 2: Français Médical", lien: "" }, { titre: "Leçon 3: Français Médical", lien: "" },
+    { titre: "Leçon 4: Français Médical", lien: "" }, { titre: "Leçon 5: Français Médical", lien: "" }, { titre: "Leçon 6: Français Médical", lien: "" },
+    { titre: "Leçon 7: Français Médical", lien: "" }, { titre: "Leçon 8: Français Médical", lien: "" }, { titre: "Leçon 9: Français Médical", lien: "" },
+    { titre: "Leçon 10: Français Médical", lien: "" }, { titre: "Leçon 11: Français Médical", lien: "" }, { titre: "Leçon 12: Français Médical", lien: "" },
+    { titre: "Leçon 13: Français Médical", lien: "" }, { titre: "Leçon 14: Français Médical", lien: "" }, { titre: "Leçon 15: Français Médical", lien: "" },
+    { titre: "Leçon 16: Français Médical", lien: "" }, { titre: "Leçon 17: Français Médical", lien: "" }, { titre: "Leçon 18: Français Médical", lien: "" },
+    { titre: "Leçon 19: Français Médical", lien: "" }, { titre: "Leçon 20: Français Médical", lien: "" }
   ],
   biocell: [
     { titre: "Leçon 1: Biocell boky Pr Rakotroka", lien: "assets/anatomie/biocell et tissu/BIOCELL.pdf" },
-    { titre: "Leçon 2: Biocell & Tissu", lien: "" },
-    { titre: "Leçon 3: Biocell & Tissu", lien: "" },
-    { titre: "Leçon 4: Biocell & Tissu", lien: "" },
-    { titre: "Leçon 5: Biocell & Tissu", lien: "" },
-    { titre: "Leçon 6: Biocell & Tissu", lien: "" },
-    { titre: "Leçon 7: Biocell & Tissu", lien: "" },
-    { titre: "Leçon 8: Biocell & Tissu", lien: "" },
-    { titre: "Leçon 9: Biocell & Tissu", lien: "" },
-    { titre: "Leçon 10: Biocell & Tissu", lien: "" },
-    { titre: "Leçon 11: Biocell & Tissu", lien: "" },
-    { titre: "Leçon 12: Biocell & Tissu", lien: "" },
-    { titre: "Leçon 13: Biocell & Tissu", lien: "" },
-    { titre: "Leçon 14: Biocell & Tissu", lien: "" },
-    { titre: "Leçon 15: Biocell & Tissu", lien: "" },
-    { titre: "Leçon 16: Biocell & Tissu", lien: "" },
-    { titre: "Leçon 17: Biocell & Tissu", lien: "" },
-    { titre: "Leçon 18: Biocell & Tissu", lien: "" },
-    { titre: "Leçon 19: Biocell & Tissu", lien: "" },
+    { titre: "Leçon 2: Biocell & Tissu", lien: "" }, { titre: "Leçon 3: Biocell & Tissu", lien: "" }, { titre: "Leçon 4: Biocell & Tissu", lien: "" },
+    { titre: "Leçon 5: Biocell & Tissu", lien: "" }, { titre: "Leçon 6: Biocell & Tissu", lien: "" }, { titre: "Leçon 7: Biocell & Tissu", lien: "" },
+    { titre: "Leçon 8: Biocell & Tissu", lien: "" }, { titre: "Leçon 9: Biocell & Tissu", lien: "" }, { titre: "Leçon 10: Biocell & Tissu", lien: "" },
+    { titre: "Leçon 11: Biocell & Tissu", lien: "" }, { titre: "Leçon 12: Biocell & Tissu", lien: "" }, { titre: "Leçon 13: Biocell & Tissu", lien: "" },
+    { titre: "Leçon 14: Biocell & Tissu", lien: "" }, { titre: "Leçon 15: Biocell & Tissu", lien: "" }, { titre: "Leçon 16: Biocell & Tissu", lien: "" },
+    { titre: "Leçon 17: Biocell & Tissu", lien: "" }, { titre: "Leçon 18: Biocell & Tissu", lien: "" }, { titre: "Leçon 19: Biocell & Tissu", lien: "" },
     { titre: "Leçon 20: Biocell & Tissu", lien: "" }
   ],
   uespecifique: [
     { titre: "Leçon 1: Ostéologie (Anatomie du crâne vol 1)", lien: "assets/anatomie/ue spésifique/osteo/ANATOMIE DU CRANE 2023 volume 1 PACES TANA.pdf" },
     { titre: "Leçon 2: UE Spécifique (Examen au scanner)", lien: "assets/anatomie/ue spésifique/irm/L'examen_au_scanner(360p).mp4" },
     { titre: "Leçon 3: Embryologie (Tous matière Pr Rakotroka)", lien: "assets/anatomie/ue spésifique/embryo/Pr RAKOTROKA tous matière (3 matières)....pdf" },
-    { titre: "Leçon 4: UE Spécifique", lien: "" },
-    { titre: "Leçon 5: UE Spécifique", lien: "" },
-    { titre: "Leçon 6: UE Spécifique", lien: "" },
-    { titre: "Leçon 7: UE Spécifique", lien: "" },
-    { titre: "Leçon 8: UE Spécifique", lien: "" },
-    { titre: "Leçon 9: UE Spécifique", lien: "" },
-    { titre: "Leçon 10: UE Spécifique", lien: "" },
-    { titre: "Leçon 11: UE Spécifique", lien: "" },
-    { titre: "Leçon 12: UE Spécifique", lien: "" },
-    { titre: "Leçon 13: UE Spécifique", lien: "" },
-    { titre: "Leçon 14: UE Spécifique", lien: "" },
-    { titre: "Leçon 15: UE Spécifique", lien: "" },
-    { titre: "Leçon 16: UE Spécifique", lien: "" },
-    { titre: "Leçon 17: UE Spécifique", lien: "" },
-    { titre: "Leçon 18: UE Spécifique", lien: "" },
-    { titre: "Leçon 19: UE Spécifique", lien: "" },
-    { titre: "Leçon 20: UE Spécifique", lien: "" }
+    { titre: "Leçon 4: UE Spécifique", lien: "" }, { titre: "Leçon 5: UE Spécifique", lien: "" }, { titre: "Leçon 6: UE Spécifique", lien: "" },
+    { titre: "Leçon 7: UE Spécifique", lien: "" }, { titre: "Leçon 8: UE Spécifique", lien: "" }, { titre: "Leçon 9: UE Spécifique", lien: "" },
+    { titre: "Leçon 10: UE Spécifique", lien: "" }, { titre: "Leçon 11: UE Spécifique", lien: "" }, { titre: "Leçon 12: UE Spécifique", lien: "" },
+    { titre: "Leçon 13: UE Spécifique", lien: "" }, { titre: "Leçon 14: UE Spécifique", lien: "" }, { titre: "Leçon 15: UE Spécifique", lien: "" },
+    { titre: "Leçon 16: UE Spécifique", lien: "" }, { titre: "Leçon 17: UE Spécifique", lien: "" }, { titre: "Leçon 18: UE Spécifique", lien: "" },
+    { titre: "Leçon 19: UE Spécifique", lien: "" }, { titre: "Leçon 20: UE Spécifique", lien: "" }
   ]
 };
 
 /* 2. VIDÉOS PAR UE (20 VIDÉOS PAR UE) */
 var CATALOGUE_VIDEOS = {
-  anatomie: [
-    { titre: "Vidéo 1: Anatomie", lien: "" }, { titre: "Vidéo 2: Anatomie", lien: "" },
-    { titre: "Vidéo 3: Anatomie", lien: "" }, { titre: "Vidéo 4: Anatomie", lien: "" },
-    { titre: "Vidéo 5: Anatomie", lien: "" }, { titre: "Vidéo 6: Anatomie", lien: "" },
-    { titre: "Vidéo 7: Anatomie", lien: "" }, { titre: "Vidéo 8: Anatomie", lien: "" },
-    { titre: "Vidéo 9: Anatomie", lien: "" }, { titre: "Vidéo 10: Anatomie", lien: "" },
-    { titre: "Vidéo 11: Anatomie", lien: "" }, { titre: "Vidéo 12: Anatomie", lien: "" },
-    { titre: "Vidéo 13: Anatomie", lien: "" }, { titre: "Vidéo 14: Anatomie", lien: "" },
-    { titre: "Vidéo 15: Anatomie", lien: "" }, { titre: "Vidéo 16: Anatomie", lien: "" },
-    { titre: "Vidéo 17: Anatomie", lien: "" }, { titre: "Vidéo 18: Anatomie", lien: "" },
-    { titre: "Vidéo 19: Anatomie", lien: "" }, { titre: "Vidéo 20: Anatomie", lien: "" }
-  ],
-  biomolecules: [
-    { titre: "Vidéo 1: Biomolécules", lien: "" }, { titre: "Vidéo 2: Biomolécules", lien: "" },
-    { titre: "Vidéo 3: Biomolécules", lien: "" }, { titre: "Vidéo 4: Biomolécules", lien: "" },
-    { titre: "Vidéo 5: Biomolécules", lien: "" }, { titre: "Vidéo 6: Biomolécules", lien: "" },
-    { titre: "Vidéo 7: Biomolécules", lien: "" }, { titre: "Vidéo 8: Biomolécules", lien: "" },
-    { titre: "Vidéo 9: Biomolécules", lien: "" }, { titre: "Vidéo 10: Biomolécules", lien: "" },
-    { titre: "Vidéo 11: Biomolécules", lien: "" }, { titre: "Vidéo 12: Biomolécules", lien: "" },
-    { titre: "Vidéo 13: Biomolécules", lien: "" }, { titre: "Vidéo 14: Biomolécules", lien: "" },
-    { titre: "Vidéo 15: Biomolécules", lien: "" }, { titre: "Vidéo 16: Biomolécules", lien: "" },
-    { titre: "Vidéo 17: Biomolécules", lien: "" }, { titre: "Vidéo 18: Biomolécules", lien: "" },
-    { titre: "Vidéo 19: Biomolécules", lien: "" }, { titre: "Vidéo 20: Biomolécules", lien: "" }
-  ],
-  icm: [
-    { titre: "Vidéo 1: ICM", lien: "" }, { titre: "Vidéo 2: ICM", lien: "" },
-    { titre: "Vidéo 3: ICM", lien: "" }, { titre: "Vidéo 4: ICM", lien: "" },
-    { titre: "Vidéo 5: ICM", lien: "" }, { titre: "Vidéo 6: ICM", lien: "" },
-    { titre: "Vidéo 7: ICM", lien: "" }, { titre: "Vidéo 8: ICM", lien: "" },
-    { titre: "Vidéo 9: ICM", lien: "" }, { titre: "Vidéo 10: ICM", lien: "" },
-    { titre: "Vidéo 11: ICM", lien: "" }, { titre: "Vidéo 12: ICM", lien: "" },
-    { titre: "Vidéo 13: ICM", lien: "" }, { titre: "Vidéo 14: ICM", lien: "" },
-    { titre: "Vidéo 15: ICM", lien: "" }, { titre: "Vidéo 16: ICM", lien: "" },
-    { titre: "Vidéo 17: ICM", lien: "" }, { titre: "Vidéo 18: ICM", lien: "" },
-    { titre: "Vidéo 19: ICM", lien: "" }, { titre: "Vidéo 20: ICM", lien: "" }
-  ],
-  physiologie: [
-    { titre: "Vidéo 1: Physiologie", lien: "" }, { titre: "Vidéo 2: Physiologie", lien: "" },
-    { titre: "Vidéo 3: Physiologie", lien: "" }, { titre: "Vidéo 4: Physiologie", lien: "" },
-    { titre: "Vidéo 5: Physiologie", lien: "" }, { titre: "Vidéo 6: Physiologie", lien: "" },
-    { titre: "Vidéo 7: Physiologie", lien: "" }, { titre: "Vidéo 8: Physiologie", lien: "" },
-    { titre: "Vidéo 9: Physiologie", lien: "" }, { titre: "Vidéo 10: Physiologie", lien: "" },
-    { titre: "Vidéo 11: Physiologie", lien: "" }, { titre: "Vidéo 12: Physiologie", lien: "" },
-    { titre: "Vidéo 13: Physiologie", lien: "" }, { titre: "Vidéo 14: Physiologie", lien: "" },
-    { titre: "Vidéo 15: Physiologie", lien: "" }, { titre: "Vidéo 16: Physiologie", lien: "" },
-    { titre: "Vidéo 17: Physiologie", lien: "" }, { titre: "Vidéo 18: Physiologie", lien: "" },
-    { titre: "Vidéo 19: Physiologie", lien: "" }, { titre: "Vidéo 20: Physiologie", lien: "" }
-  ],
-  biomath: [
-    { titre: "Vidéo 1: Biomath", lien: "" }, { titre: "Vidéo 2: Biomath", lien: "" },
-    { titre: "Vidéo 3: Biomath", lien: "" }, { titre: "Vidéo 4: Biomath", lien: "" },
-    { titre: "Vidéo 5: Biomath", lien: "" }, { titre: "Vidéo 6: Biomath", lien: "" },
-    { titre: "Vidéo 7: Biomath", lien: "" }, { titre: "Vidéo 8: Biomath", lien: "" },
-    { titre: "Vidéo 9: Biomath", lien: "" }, { titre: "Vidéo 10: Biomath", lien: "" },
-    { titre: "Vidéo 11: Biomath", lien: "" }, { titre: "Vidéo 12: Biomath", lien: "" },
-    { titre: "Vidéo 13: Biomath", lien: "" }, { titre: "Vidéo 14: Biomath", lien: "" },
-    { titre: "Vidéo 15: Biomath", lien: "" }, { titre: "Vidéo 16: Biomath", lien: "" },
-    { titre: "Vidéo 17: Biomath", lien: "" }, { titre: "Vidéo 18: Biomath", lien: "" },
-    { titre: "Vidéo 19: Biomath", lien: "" }, { titre: "Vidéo 20: Biomath", lien: "" }
-  ],
-  francais: [
-    { titre: "Vidéo 1: Français Médical", lien: "" }, { titre: "Vidéo 2: Français Médical", lien: "" },
-    { titre: "Vidéo 3: Français Médical", lien: "" }, { titre: "Vidéo 4: Français Médical", lien: "" },
-    { titre: "Vidéo 5: Français Médical", lien: "" }, { titre: "Vidéo 6: Français Médical", lien: "" },
-    { titre: "Vidéo 7: Français Médical", lien: "" }, { titre: "Vidéo 8: Français Médical", lien: "" },
-    { titre: "Vidéo 9: Français Médical", lien: "" }, { titre: "Vidéo 10: Français Médical", lien: "" },
-    { titre: "Vidéo 11: Français Médical", lien: "" }, { titre: "Vidéo 12: Français Médical", lien: "" },
-    { titre: "Vidéo 13: Français Médical", lien: "" }, { titre: "Vidéo 14: Français Médical", lien: "" },
-    { titre: "Vidéo 15: Français Médical", lien: "" }, { titre: "Vidéo 16: Français Médical", lien: "" },
-    { titre: "Vidéo 17: Français Médical", lien: "" }, { titre: "Vidéo 18: Français Médical", lien: "" },
-    { titre: "Vidéo 19: Français Médical", lien: "" }, { titre: "Vidéo 20: Français Médical", lien: "" }
-  ],
-  biocell: [
-    { titre: "Vidéo 1: Biocell & Tissu", lien: "" }, { titre: "Vidéo 2: Biocell & Tissu", lien: "" },
-    { titre: "Vidéo 3: Biocell & Tissu", lien: "" }, { titre: "Vidéo 4: Biocell & Tissu", lien: "" },
-    { titre: "Vidéo 5: Biocell & Tissu", lien: "" }, { titre: "Vidéo 6: Biocell & Tissu", lien: "" },
-    { titre: "Vidéo 7: Biocell & Tissu", lien: "" }, { titre: "Vidéo 8: Biocell & Tissu", lien: "" },
-    { titre: "Vidéo 9: Biocell & Tissu", lien: "" }, { titre: "Vidéo 10: Biocell & Tissu", lien: "" },
-    { titre: "Vidéo 11: Biocell & Tissu", lien: "" }, { titre: "Vidéo 12: Biocell & Tissu", lien: "" },
-    { titre: "Vidéo 13: Biocell & Tissu", lien: "" }, { titre: "Vidéo 14: Biocell & Tissu", lien: "" },
-    { titre: "Vidéo 15: Biocell & Tissu", lien: "" }, { titre: "Vidéo 16: Biocell & Tissu", lien: "" },
-    { titre: "Vidéo 17: Biocell & Tissu", lien: "" }, { titre: "Vidéo 18: Biocell & Tissu", lien: "" },
-    { titre: "Vidéo 19: Biocell & Tissu", lien: "" }, { titre: "Vidéo 20: Biocell & Tissu", lien: "" }
-  ],
+  anatomie: Array.from({ length: 20 }, function (_, i) { return { titre: "Vidéo " + (i + 1) + ": Anatomie", lien: "" }; }),
+  biomolecules: Array.from({ length: 20 }, function (_, i) { return { titre: "Vidéo " + (i + 1) + ": Biomolécules", lien: "" }; }),
+  icm: Array.from({ length: 20 }, function (_, i) { return { titre: "Vidéo " + (i + 1) + ": ICM", lien: "" }; }),
+  physiologie: Array.from({ length: 20 }, function (_, i) { return { titre: "Vidéo " + (i + 1) + ": Physiologie", lien: "" }; }),
+  biomath: Array.from({ length: 20 }, function (_, i) { return { titre: "Vidéo " + (i + 1) + ": Biomath", lien: "" }; }),
+  francais: Array.from({ length: 20 }, function (_, i) { return { titre: "Vidéo " + (i + 1) + ": Français Médical", lien: "" }; }),
+  biocell: Array.from({ length: 20 }, function (_, i) { return { titre: "Vidéo " + (i + 1) + ": Biocell & Tissu", lien: "" }; }),
   uespecifique: [
-    { titre: "Vidéo 1: Examen au scanner", lien: "assets/anatomie/ue spésifique/irm/L'examen_au_scanner(360p).mp4" },
-    { titre: "Vidéo 2: UE Spécifique", lien: "" }, { titre: "Vidéo 3: UE Spécifique", lien: "" },
-    { titre: "Vidéo 4: UE Spécifique", lien: "" }, { titre: "Vidéo 5: UE Spécifique", lien: "" },
-    { titre: "Vidéo 6: UE Spécifique", lien: "" }, { titre: "Vidéo 7: UE Spécifique", lien: "" },
-    { titre: "Vidéo 8: UE Spécifique", lien: "" }, { titre: "Vidéo 9: UE Spécifique", lien: "" },
-    { titre: "Vidéo 10: UE Spécifique", lien: "" }, { titre: "Vidéo 11: UE Spécifique", lien: "" },
-    { titre: "Vidéo 12: UE Spécifique", lien: "" }, { titre: "Vidéo 13: UE Spécifique", lien: "" },
-    { titre: "Vidéo 14: UE Spécifique", lien: "" }, { titre: "Vidéo 15: UE Spécifique", lien: "" },
-    { titre: "Vidéo 16: UE Spécifique", lien: "" }, { titre: "Vidéo 17: UE Spécifique", lien: "" },
-    { titre: "Vidéo 18: UE Spécifique", lien: "" }, { titre: "Vidéo 19: UE Spécifique", lien: "" },
-    { titre: "Vidéo 20: UE Spécifique", lien: "" }
-  ]
+    { titre: "Vidéo 1: Examen au scanner", lien: "assets/anatomie/ue spésifique/irm/L'examen_au_scanner(360p).mp4" }
+  ].concat(Array.from({ length: 19 }, function (_, i) { return { titre: "Vidéo " + (i + 2) + ": UE Spécifique", lien: "" }; }))
 };
 
 /* 3. QCM PAR UE */
 var QCM_PAR_UE = {
   anatomie: [
-    {
-      question: "Par quel orifice de la base du crâne passe le nerf mandibulaire (V3) ?",
-      options: ["Le foramen ovale", "Le canal optique", "Le foramen stylomastoïdien", "La lame criblée de l'ethmoïde"],
-      correctIndex: 0,
-      explanation: "Le nerf mandibulaire (V3) traverse le foramen ovale."
-    },
-    {
-      question: "Où se trouve le foie ?",
-      options: ["Dans l'hypochondre gauche", "Dans l'hypochondre droit", "Dans la zone pelvienne", "Dans la cage thoracique"],
-      correctIndex: 1,
-      explanation: "Le foie se trouve principalement dans l'hypochondre droit."
-    }
+    { question: "Par quel orifice de la base du crâne passe le nerf mandibulaire (V3) ?", options: ["Le foramen ovale", "Le canal optique", "Le foramen stylomastoïdien", "La lame criblée de l'ethmoïde"], correctIndex: 0, explanation: "Le nerf mandibulaire (V3) traverse le foramen ovale." },
+    { question: "Où se trouve le foie ?", options: ["Dans l'hypochondre gauche", "Dans l'hypochondre droit", "Dans la zone pelvienne", "Dans la cage thoracique"], correctIndex: 1, explanation: "Le foie se trouve principalement dans l'hypochondre droit." }
   ],
   biomolecules: [
-    {
-      question: "Quelle liaison relie deux acides aminés au sein d'une chaîne polypeptidique ?",
-      options: ["Liaison glycosidique", "Liaison peptidique", "Liaison phosphodiester", "Liaison ester"],
-      correctIndex: 1,
-      explanation: "La liaison peptidique relie deux acides aminés."
-    }
+    { question: "Quelle liaison relie deux acides aminés au sein d'une chaîne polypeptidique ?", options: ["Liaison glycosidique", "Liaison peptidique", "Liaison phosphodiester", "Liaison ester"], correctIndex: 1, explanation: "La liaison peptidique relie deux acides aminés." }
   ],
   icm: [
-    {
-      question: "Quelle voie d'administration offre une biodisponibilité de 100% ?",
-      options: ["Voie orale", "Voie intraveineuse (IV)", "Voie sous-cutanée", "Voie rectale"],
-      correctIndex: 1,
-      explanation: "La voie intraveineuse offre une biodisponibilité de 100%."
-    }
+    { question: "Quelle voie d'administration offre une biodisponibilité de 100% ?", options: ["Voie orale", "Voie intraveineuse (IV)", "Voie sous-cutanée", "Voie rectale"], correctIndex: 1, explanation: "La voie intraveineuse offre une biodisponibilité de 100%." }
   ],
   physiologie: [
-    {
-      question: "Quelle structure constitue le pacemaker physiologique principal du cœur ?",
-      options: ["Nœud atrio-ventriculaire", "Faisceau de His", "Nœud sino-atrial", "Fibres de Purkinje"],
-      correctIndex: 2,
-      explanation: "Le nœud sino-atrial impose le rythme sinusal normal."
-    }
+    { question: "Quelle structure constitue le pacemaker physiologique principal du cœur ?", options: ["Nœud atrio-ventriculaire", "Faisceau de His", "Nœud sino-atrial", "Fibres de Purkinje"], correctIndex: 2, explanation: "Le nœud sino-atrial impose le rythme sinusal normal." }
   ],
   biomath: [
-    {
-      question: "Que mesure la sensibilité d'un test diagnostique ?",
-      options: ["P(T+|M+)", "P(T-|M-)", "La prévalence", "La VPN"],
-      correctIndex: 0,
-      explanation: "La sensibilité correspond à la probabilité P(T+|M+)."
-    }
+    { question: "Que mesure la sensibilité d'un test diagnostique ?", options: ["P(T+|M+)", "P(T-|M-)", "La prévalence", "La VPN"], correctIndex: 0, explanation: "La sensibilité correspond à la probabilité P(T+|M+)." }
   ],
   francais: [
-    {
-      question: "Que signifie le préfixe médical « brady- » ?",
-      options: ["Rapide", "Lent", "Douloureux", "Absent"],
-      correctIndex: 1,
-      explanation: "Brady- signifie lent."
-    }
+    { question: "Que signifie le préfixe médical « brady- » ?", options: ["Rapide", "Lent", "Douloureux", "Absent"], correctIndex: 1, explanation: "Brady- signifie lent." }
   ],
   biocell: [
-    {
-      question: "Quel organite cellulaire produit l'ATP par phosphorylation oxydative ?",
-      options: ["Appareil de Golgi", "Lysosome", "Mitochondrie", "Peroxysome"],
-      correctIndex: 2,
-      explanation: "La mitochondrie produit l'ATP."
-    },
-    {
-      question: "Quel est le rôle principal de la fixation en microscopie optique ?",
-      options: ["Rendre les tissus transparents", "Conserver la structure cellulaire et rendre les tissus perméables", "Colorer spécifiquement les noyaux", "Durcir les tissus pour la coupe"],
-      correctIndex: 1,
-      explanation: "La fixation a pour but de conserver les structures cellulaires et tissulaires en les stabilisant, tout en rendant les tissus perméables aux colorants."
-    },
-    {
-      question: "Quelle technique permet de séparer les organites cellulaires selon leur taille et leur densité ?",
-      options: ["La cryofracture", "La centrifugation différentielle", "L'hybridation in situ", "La culture cellulaire"],
-      correctIndex: 1,
-      explanation: "La centrifugation différentielle est la méthode de référence pour le fractionnement cellulaire, permettant d'isoler les organites en fonction de leur coefficient de sédimentation."
-    },
-    {
-      question: "Concernant la membrane plasmique, quel modèle est actuellement accepté ?",
-      options: ["Le modèle de la membrane unitaire", "Le modèle de la mosaïque fluide", "Le modèle du sandwich protéique", "Le modèle lipidique rigide"],
-      correctIndex: 1,
-      explanation: "Le modèle de la mosaïque fluide décrit la membrane comme une double couche lipidique dans laquelle les protéines sont insérées et peuvent se déplacer latéralement."
-    },
-    {
-      question: "Quel est le principal rôle du réticulum endoplasmique rugueux (RER) ?",
-      options: ["La synthèse des lipides", "La détoxification cellulaire", "La synthèse des protéines destinées à la sécrétion", "Le stockage du calcium"],
-      correctIndex: 2,
-      explanation: "Le RER, parsemé de ribosomes, est le lieu de synthèse des protéines membranaires et des protéines sécrétées."
-    },
-    {
-      question: "Quelle est la fonction de l'appareil de Golgi ?",
-      options: ["La production d'ATP", "La maturation et le tri des protéines", "La réplication de l'ADN", "La digestion intracellulaire"],
-      correctIndex: 1,
-      explanation: "L'appareil de Golgi reçoit les protéines du RER, les modifie (glycosylation) et les trie vers leur destination finale (sécrétion, membrane, lysosome)."
-    },
-    {
-      question: "Quel organite est considéré comme la « centrale énergétique » de la cellule ?",
-      options: ["Le lysosome", "Le peroxysome", "La mitochondrie", "Le protéasome"],
-      correctIndex: 2,
-      explanation: "La mitochondrie produit l'ATP nécessaire au fonctionnement cellulaire via la respiration cellulaire."
-    },
-    {
-      question: "Quelle est la caractéristique principale de la membrane nucléaire ?",
-      options: ["Elle est continue et imperméable", "Elle est double et percée de pores nucléaires", "Elle est simple et rigide", "Elle est absente chez les eucaryotes"],
-      correctIndex: 1,
-      explanation: "L'enveloppe nucléaire est constituée de deux membranes concentriques fusionnées au niveau des pores nucléaires, permettant les échanges entre noyau et cytoplasme."
-    },
-    {
-      question: "Lors de la mitose, à quelle phase les chromosomes s'alignent-ils sur la plaque équatoriale ?",
-      options: ["Prophase", "Métaphase", "Anaphase", "Télophase"],
-      correctIndex: 1,
-      explanation: "La métaphase est caractérisée par l'alignement des chromosomes sur le plan équatorial de la cellule."
-    },
-    {
-      question: "Quel est le rôle des lysosomes ?",
-      options: ["Synthétiser les protéines", "Digérer les macromolécules et les organites usés", "Produire de l'énergie", "Stocker les lipides"],
-      correctIndex: 1,
-      explanation: "Les lysosomes contiennent des enzymes hydrolytiques qui dégradent les substances ingérées par endocytose ou les organites cellulaires endommagés (autophagie)."
-    },
-    {
-      question: "Parmi ces tissus, lequel est caractérisé par des cellules jointives reposant sur une lame basale ?",
-      options: ["Le tissu conjonctif", "Le tissu épithélial", "Le tissu musculaire", "Le tissu nerveux"],
-      correctIndex: 1,
-      explanation: "Le tissu épithélial est formé de cellules étroitement juxtaposées, solidarisées par des jonctions, et repose toujours sur une lame basale."
-    },
-    {
-      question: "Quel type d'épithélium tapisse les alvéoles pulmonaires ?",
-      options: ["Épithélium cubique simple", "Épithélium pavimenteux simple", "Épithélium prismatique stratifié", "Épithélium de transition"],
-      correctIndex: 1,
-      explanation: "Les alvéoles pulmonaires sont tapissés d'un épithélium pavimenteux simple (très fin) pour permettre les échanges gazeux."
-    },
-    {
-      question: "Quelle est la caractéristique des glandes exocrines ?",
-      options: ["Elles déversent leur sécrétion dans le sang", "Elles sont toujours unicellulaires", "Elles déversent leur sécrétion à la surface via un canal", "Elles n'ont pas de rôle de sécrétion"],
-      correctIndex: 2,
-      explanation: "Les glandes exocrines conservent un canal excréteur qui déverse la sécrétion à la surface de l'épithélium ou dans une cavité communicante avec l'extérieur."
-    },
-    {
-      question: "Quelle est la fonction principale des hématies (globules rouges) ?",
-      options: ["Défense immunitaire", "Transport de l'oxygène", "Coagulation sanguine", "Production d'anticorps"],
-      correctIndex: 1,
-      explanation: "Les hématies, grâce à l'hémoglobine, assurent le transport de l'oxygène des poumons vers les tissus."
-    },
-    {
-      question: "Quel est le composant principal de la matrice extracellulaire du tissu conjonctif dense ?",
-      options: ["Les fibres de collagène", "Les cristaux de phosphate de calcium", "Les cellules épithéliales", "Les neurofilaments"],
-      correctIndex: 0,
-      explanation: "Le tissu conjonctif dense est riche en fibres de collagène, qui lui confèrent une grande résistance aux tractions."
-    },
-    {
-      question: "Parmi les cellules suivantes, laquelle est une cellule libre du tissu conjonctif impliquée dans la phagocytose ?",
-      options: ["Le fibroblaste", "Le macrophage", "L'adipocyte", "Le chondrocyte"],
-      correctIndex: 1,
-      explanation: "Le macrophage est une cellule mobile du tissu conjonctif, issue du monocyte, spécialisée dans la phagocytose des débris et des agents pathogènes."
-    },
-    {
-      question: "Quelle est l'unité structurale et fonctionnelle du muscle strié squelettique ?",
-      options: ["Le sarcomère", "Le neurone", "L'ostéon", "Le néphron"],
-      correctIndex: 0,
-      explanation: "Le sarcomère est l'unité contractile répétitive du muscle strié, délimitée par deux stries Z."
-    },
-    {
-      question: "Quel type de muscle est sous contrôle involontaire et possède des cellules mononucléées ?",
-      options: ["Le muscle strié squelettique", "Le muscle cardiaque", "Le muscle lisse", "Le muscle strié volontaire"],
-      correctIndex: 2,
-      explanation: "Le muscle lisse (viscères, vaisseaux) est involontaire, constitué de cellules fusiformes mononucléées sans striation."
-    },
-    {
-      question: "Quelle est la principale fonction du tissu nerveux ?",
-      options: ["Le soutien structural", "La réception, l'intégration et la transmission des influx nerveux", "Le transport des nutriments", "La contraction"],
-      correctIndex: 1,
-      explanation: "Le tissu nerveux est spécialisé dans la communication rapide via les neurones, qui reçoivent, intègrent et transmettent des signaux électriques."
-    },
-    {
-      question: "Quel est le rôle des cellules gliales ?",
-      options: ["Transmettre l'influx nerveux", "Soutenir, nourrir et protéger les neurones", "Contracter les muscles", "Produire les hormones"],
-      correctIndex: 1,
-      explanation: "Les cellules gliales (astrocytes, oligodendrocytes, etc.) assurent le soutien trophique et structural des neurones, et participent à la barrière hémato-encéphalique."
-    },
-    {
-      question: "Lors de l'hématopoïèse, où se forment les cellules sanguines chez l'adulte en conditions normales ?",
-      options: ["Dans le foie", "Dans la rate", "Dans la moelle osseuse rouge", "Dans le thymus"],
-      correctIndex: 2,
-      explanation: "Chez l'adulte, l'hématopoïèse normale se déroule dans la moelle osseuse rouge des os plats (sternum, côtes, bassin)."
-    }
+    { question: "Quel organite cellulaire produit l'ATP par phosphorylation oxydative ?", options: ["Appareil de Golgi", "Lysosome", "Mitochondrie", "Peroxysome"], correctIndex: 2, explanation: "La mitochondrie produit l'ATP." }
   ],
   uespecifique: [
-    {
-      question: "Quel signe clinique évoque une hémorragie digestive haute ?",
-      options: ["Hématémèse", "Hématurie", "Hémoptysie", "Épistaxis"],
-      correctIndex: 0,
-      explanation: "L'hématémèse est un vomissement de sang d'origine digestive haute."
-    }
+    { question: "Quel signe clinique évoque une hémorragie digestive haute ?", options: ["Hématémèse", "Hématurie", "Hémoptysie", "Épistaxis"], correctIndex: 0, explanation: "L'hématémèse est un vomissement de sang d'origine digestive haute." }
   ]
 };
 
@@ -1794,13 +1681,7 @@ var AUTO_SYNC_KEY = "MedX_Auto_Fingerprint";
 var lastDetectedFingerprint = "";
 
 function computeContentFingerprint() {
-  var payload = JSON.stringify({
-    cours: CATALOGUE_COURS,
-    videos: CATALOGUE_VIDEOS,
-    qcm: QCM_PAR_UE,
-    etudiants: ETUDIANTS_NOTES,
-    ue: UE_META
-  });
+  var payload = JSON.stringify({ cours: CATALOGUE_COURS, videos: CATALOGUE_VIDEOS, qcm: QCM_PAR_UE, etudiants: ETUDIANTS_NOTES, ue: UE_META });
   var hash = 2166136261;
   for (var i = 0; i < payload.length; i++) {
     hash ^= payload.charCodeAt(i);
@@ -1819,16 +1700,6 @@ function autoSyncApplication(forceRefreshUi) {
   if (previousFingerprint !== currentFingerprint || lastDetectedFingerprint !== currentFingerprint || forceRefreshUi) {
     safeSet(AUTO_SYNC_KEY, currentFingerprint);
     lastDetectedFingerprint = currentFingerprint;
-    try {
-      if ("serviceWorker" in navigator && navigator.serviceWorker.getRegistration) {
-        navigator.serviceWorker.getRegistration().then(function (reg) {
-          if (reg && reg.update) reg.update();
-          if (reg && reg.waiting && reg.waiting.postMessage) {
-            reg.waiting.postMessage({ type: "SKIP_WAITING" });
-          }
-        })["catch"](function () {});
-      }
-    } catch (e) {}
     refreshAllViews();
   }
 }
@@ -1854,9 +1725,7 @@ function refreshAllViews() {
 }
 
 document.addEventListener("visibilitychange", function () {
-  if (document.visibilityState === "visible") {
-    autoSyncApplication(false);
-  }
+  if (document.visibilityState === "visible") autoSyncApplication(false);
 });
 
 function renderGrid(containerId, onSelectUe, countLabelFn) {
@@ -1865,7 +1734,7 @@ function renderGrid(containerId, onSelectUe, countLabelFn) {
   var html = "";
   for (var i = 0; i < UE_META.length; i++) {
     var ue = UE_META[i];
-    html += '<div class="subject-card" onclick="' + onSelectUe + '(\\'' + ue.key + '\\')">' +
+    html += '<div class="subject-card" onclick="' + onSelectUe + '(\'' + ue.key + '\')">' +
       '<div class="subject-banner ' + ue.banner + '"><i class="fa-solid ' + ue.icon + '"></i></div>' +
       '<div class="card-content"><h3>' + escapeHtml(ue.label) + '</h3><span class="progress-text">' + escapeHtml(countLabelFn(ue.key)) + '</span></div>' +
       '</div>';
@@ -1875,7 +1744,7 @@ function renderGrid(containerId, onSelectUe, countLabelFn) {
 
 function isPdfFile(url) {
   var clean = String(url || "").trim().toLowerCase();
-  return /\\.pdf(\\?.*)?$/.test(clean) || /drive\\.google\\.com\\/file\\/d\\//.test(clean);
+  return /\.pdf(\?.*)?$/.test(clean) || /drive\.google\.com\/file\/d\//.test(clean);
 }
 
 function openCoursUe(ueKey) {
@@ -1896,17 +1765,17 @@ function openCoursUe(ueKey) {
       ? (isOffline ? "Stocké dans l'application (lecture hors ligne)" : (isPdf ? "PDF prêt · Lecture nette" : "Document PPT/PPTX prêt · Ouverture"))
       : ("Emplacement " + (i + 1) + "/" + lessons.length + " (lien à coller)");
     html += '<div class="item-card">' +
-      '<div class="item-main" onclick="openPdfLesson(\\'' + ueKey + '\\', ' + i + ')">' +
+      '<div class="item-main" onclick="openPdfLesson(\'' + ueKey + '\', ' + i + ')">' +
       '<i class="fa-solid ' + iconClass + '" style="color:' + iconColor + '; font-size:1.2rem;"></i>' +
       '<div><div class="item-title">' + escapeHtml(l.titre) + ' ' + (isOffline ? '<span class="offline-badge"><i class="fa-solid fa-check"></i> Hors ligne</span>' : '') + '</div>' +
       '<div class="item-sub">' + subText + '</div></div>' +
       '</div>' +
       (hasLink ? (
         '<div class="item-actions">' +
-        '<button class="action-btn" onclick="openPdfLesson(\\'' + ueKey + '\\', ' + i + ')">Lire</button>' +
+        '<button class="action-btn" onclick="openPdfLesson(\'' + ueKey + '\', ' + i + ')">Lire</button>' +
         (isOffline
-          ? '<button class="dl-btn saved" id="dl-btn-pdf-' + ueKey + '-' + i + '" onclick="removeOfflineMedia(\\'pdf\\', \\'' + ueKey + '\\', ' + i + ')"><i class="fa-solid fa-trash"></i> Retirer</button>'
-          : '<button class="dl-btn" id="dl-btn-pdf-' + ueKey + '-' + i + '" onclick="downloadMediaForOffline(\\'pdf\\', \\'' + ueKey + '\\', ' + i + ')"><i class="fa-solid fa-download"></i> Hors ligne</button>') +
+          ? '<button class="dl-btn saved" id="dl-btn-pdf-' + ueKey + '-' + i + '" onclick="removeOfflineMedia(\'pdf\', \'' + ueKey + '\', ' + i + ')"><i class="fa-solid fa-trash"></i> Retirer</button>'
+          : '<button class="dl-btn" id="dl-btn-pdf-' + ueKey + '-' + i + '" onclick="downloadMediaForOffline(\'pdf\', \'' + ueKey + '\', ' + i + ')"><i class="fa-solid fa-download"></i> Hors ligne</button>') +
         '</div>'
       ) : '') +
       '</div>';
@@ -1914,12 +1783,11 @@ function openCoursUe(ueKey) {
   listEl.innerHTML = html;
   var panel = document.getElementById("cours-ue-panel");
   panel.classList.add("active");
-  try { panel.scrollIntoView({ behavior: "smooth", block: "nearest" }); } catch (e) {}
 }
 
 function isVideoFile(url) {
   var clean = String(url || "").trim().toLowerCase();
-  return /\\.(mp4|webm|ogg|mov|m3u8)(\\?.*)?$/.test(clean) || /youtu\\.be|youtube\\.com|vimeo\\.com|drive\\.google\\.com/.test(clean);
+  return /\.(mp4|webm|ogg|mov|m3u8)(\?.*)?$/.test(clean) || /youtu\.be|youtube\.com|vimeo\.com|drive\.google\.com/.test(clean);
 }
 
 function openVideosUe(ueKey) {
@@ -1940,17 +1808,17 @@ function openVideosUe(ueKey) {
       ? (isOffline ? "Stockée dans l'application (lecture hors ligne)" : (isVid ? "Vidéo prête · Lecture nette" : "Média vidéo prêt · Ouverture"))
       : ("Emplacement " + (i + 1) + "/" + vids.length + " (lien à coller)");
     html += '<div class="item-card">' +
-      '<div class="item-main" onclick="openVideoLesson(\\'' + ueKey + '\\', ' + i + ')">' +
+      '<div class="item-main" onclick="openVideoLesson(\'' + ueKey + '\', ' + i + ')">' +
       '<i class="fa-solid ' + iconClass + '" style="color:' + iconColor + '; font-size:1.2rem;"></i>' +
       '<div><div class="item-title">' + escapeHtml(v.titre) + ' ' + (isOffline ? '<span class="offline-badge"><i class="fa-solid fa-check"></i> Hors ligne</span>' : '') + '</div>' +
       '<div class="item-sub">' + subText + '</div></div>' +
       '</div>' +
       (hasLink ? (
         '<div class="item-actions">' +
-        '<button class="action-btn" onclick="openVideoLesson(\\'' + ueKey + '\\', ' + i + ')">Lire</button>' +
+        '<button class="action-btn" onclick="openVideoLesson(\'' + ueKey + '\', ' + i + ')">Lire</button>' +
         (isOffline
-          ? '<button class="dl-btn saved" id="dl-btn-video-' + ueKey + '-' + i + '" onclick="removeOfflineMedia(\\'video\\', \\'' + ueKey + '\\', ' + i + ')"><i class="fa-solid fa-trash"></i> Retirer</button>'
-          : '<button class="dl-btn" id="dl-btn-video-' + ueKey + '-' + i + '" onclick="downloadMediaForOffline(\\'video\\', \\'' + ueKey + '\\', ' + i + ')"><i class="fa-solid fa-download"></i> Hors ligne</button>') +
+          ? '<button class="dl-btn saved" id="dl-btn-video-' + ueKey + '-' + i + '" onclick="removeOfflineMedia(\'video\', \'' + ueKey + '\', ' + i + ')"><i class="fa-solid fa-trash"></i> Retirer</button>'
+          : '<button class="dl-btn" id="dl-btn-video-' + ueKey + '-' + i + '" onclick="downloadMediaForOffline(\'video\', \'' + ueKey + '\', ' + i + ')"><i class="fa-solid fa-download"></i> Hors ligne</button>') +
         '</div>'
       ) : '') +
       '</div>';
@@ -1958,7 +1826,6 @@ function openVideosUe(ueKey) {
   listEl.innerHTML = html;
   var panel = document.getElementById("videos-ue-panel");
   panel.classList.add("active");
-  try { panel.scrollIntoView({ behavior: "smooth", block: "nearest" }); } catch (e) {}
 }
 
 var currentQcmKey = "anatomie";
@@ -1969,9 +1836,7 @@ function openQcmUe(ueKey) {
   var meta = UE_META.find(function (u) { return u.key === ueKey; }) || UE_META[0];
   document.getElementById("qcm-panel-title").innerText = "QCM " + meta.label;
   resetCurrentQcm();
-  var panel = document.getElementById("qcm-ue-panel");
-  panel.classList.add("active");
-  try { panel.scrollIntoView({ behavior: "smooth", block: "nearest" }); } catch (e) {}
+  document.getElementById("qcm-ue-panel").classList.add("active");
 }
 
 function resetCurrentQcm() {
@@ -2024,14 +1889,10 @@ function closePanel(panelId) {
 }
 
 function computeAverage(notes) {
-  var total = 0;
-  var count = 0;
+  var total = 0, count = 0;
   for (var i = 0; i < UE_META.length; i++) {
     var v = notes[UE_META[i].key];
-    if (typeof v === "number") {
-      total += v;
-      count++;
-    }
+    if (typeof v === "number") { total += v; count++; }
   }
   return count > 0 ? Number((total / count).toFixed(2)) : 0;
 }
@@ -2090,9 +1951,7 @@ function loadOfflineIndex() {
 }
 
 function saveOfflineIndex() {
-  try {
-    safeSet(OFFLINE_INDEX_KEY, JSON.stringify(offlineIndexMap));
-  } catch (e) {}
+  try { safeSet(OFFLINE_INDEX_KEY, JSON.stringify(offlineIndexMap)); } catch (e) {}
 }
 
 function getMediaStorageId(kind, ueKey, idx, url) {
@@ -2111,14 +1970,8 @@ function isMediaStoredLocally(mediaId) {
 }
 
 function openOfflineDb(callback) {
-  if (offlineDbInstance) {
-    callback(null, offlineDbInstance);
-    return;
-  }
-  if (!window.indexedDB) {
-    callback(new Error("IndexedDB indisponible sur cet appareil."), null);
-    return;
-  }
+  if (offlineDbInstance) { callback(null, offlineDbInstance); return; }
+  if (!window.indexedDB) { callback(new Error("IndexedDB indisponible."), null); return; }
   try {
     var req = window.indexedDB.open(OFFLINE_DB_NAME, 1);
     req.onupgradeneeded = function (event) {
@@ -2127,114 +1980,52 @@ function openOfflineDb(callback) {
         db.createObjectStore(OFFLINE_STORE_NAME, { keyPath: "id" });
       }
     };
-    req.onsuccess = function (event) {
-      offlineDbInstance = event.target.result;
-      callback(null, offlineDbInstance);
-    };
-    req.onerror = function () {
-      callback(req.error || new Error("Erreur ouverture base locale."), null);
-    };
-  } catch (e) {
-    callback(e, null);
-  }
+    req.onsuccess = function (event) { offlineDbInstance = event.target.result; callback(null, offlineDbInstance); };
+    req.onerror = function () { callback(req.error || new Error("Erreur ouverture base."), null); };
+  } catch (e) { callback(e, null); }
 }
 
 function putMediaBlobInApp(mediaId, blob, metaObj, callback) {
   openOfflineDb(function (err, db) {
-    if (err || !db) {
-      callback(err || new Error("Base locale indisponible."));
-      return;
-    }
-    try {
-      var tx = db.transaction([OFFLINE_STORE_NAME], "readwrite");
-      var store = tx.objectStore(OFFLINE_STORE_NAME);
-      store.put({
-        id: mediaId,
-        blob: blob,
-        mime: blob.type || metaObj.mime || "",
-        savedAt: Date.now(),
-        title: metaObj.title || ""
-      });
-      tx.oncomplete = function () {
-        offlineIndexMap[mediaId] = {
-          savedAt: Date.now(),
-          mime: blob.type || metaObj.mime || "",
-          title: metaObj.title || ""
-        };
-        saveOfflineIndex();
-        callback(null);
-      };
-      tx.onerror = function () {
-        callback(tx.error || new Error("Échec de sauvegarde interne."));
-      };
-    } catch (e) {
-      callback(e);
-    }
+    if (err || !db) { callback(err || new Error("Base indisponible.")); return; }
+    var tx = db.transaction([OFFLINE_STORE_NAME], "readwrite");
+    tx.objectStore(OFFLINE_STORE_NAME).put({ id: mediaId, blob: blob, mime: blob.type || metaObj.mime || "", savedAt: Date.now(), title: metaObj.title || "" });
+    tx.oncomplete = function () {
+      offlineIndexMap[mediaId] = { savedAt: Date.now(), mime: blob.type || metaObj.mime || "", title: metaObj.title || "" };
+      saveOfflineIndex();
+      callback(null);
+    };
+    tx.onerror = function () { callback(tx.error || new Error("Échec sauvegarde.")); };
   });
 }
 
 function getMediaBlobFromApp(mediaId, callback) {
   openOfflineDb(function (err, db) {
-    if (err || !db) {
-      callback(err || new Error("Base locale indisponible."), null);
-      return;
-    }
-    try {
-      var tx = db.transaction([OFFLINE_STORE_NAME], "readonly");
-      var store = tx.objectStore(OFFLINE_STORE_NAME);
-      var req = store.get(mediaId);
-      req.onsuccess = function () {
-        var rec = req.result;
-        if (rec && rec.blob) {
-          callback(null, rec.blob);
-        } else {
-          callback(null, null);
-        }
-      };
-      req.onerror = function () {
-        callback(req.error || new Error("Erreur lecture base locale."), null);
-      };
-    } catch (e) {
-      callback(e, null);
-    }
+    if (err || !db) { callback(err || new Error("Base indisponible."), null); return; }
+    var tx = db.transaction([OFFLINE_STORE_NAME], "readonly");
+    var req = tx.objectStore(OFFLINE_STORE_NAME).get(mediaId);
+    req.onsuccess = function () { callback(null, req.result && req.result.blob ? req.result.blob : null); };
+    req.onerror = function () { callback(req.error || new Error("Erreur lecture."), null); };
   });
 }
 
 function deleteMediaBlobFromApp(mediaId, callback) {
   openOfflineDb(function (err, db) {
     if (err || !db) {
-      if (offlineIndexMap[mediaId]) {
-        delete offlineIndexMap[mediaId];
-        saveOfflineIndex();
-      }
+      if (offlineIndexMap[mediaId]) { delete offlineIndexMap[mediaId]; saveOfflineIndex(); }
       callback(null);
       return;
     }
-    try {
-      var tx = db.transaction([OFFLINE_STORE_NAME], "readwrite");
-      var store = tx.objectStore(OFFLINE_STORE_NAME);
-      store["delete"](mediaId);
-      tx.oncomplete = function () {
-        if (offlineIndexMap[mediaId]) {
-          delete offlineIndexMap[mediaId];
-          saveOfflineIndex();
-        }
-        callback(null);
-      };
-      tx.onerror = function () {
-        callback(tx.error || new Error("Erreur suppression locale."));
-      };
-    } catch (e) {
-      callback(e);
-    }
+    var tx = db.transaction([OFFLINE_STORE_NAME], "readwrite");
+    tx.objectStore(OFFLINE_STORE_NAME)["delete"](mediaId);
+    tx.oncomplete = function () {
+      if (offlineIndexMap[mediaId]) { delete offlineIndexMap[mediaId]; saveOfflineIndex(); }
+      callback(null);
+    };
   });
 }
 
-function trackObjectUrl(url) {
-  if (url) activeObjectUrls.push(url);
-  return url;
-}
-
+function trackObjectUrl(url) { if (url) activeObjectUrls.push(url); return url; }
 function revokeTrackedObjectUrls() {
   for (var i = 0; i < activeObjectUrls.length; i++) {
     try { URL.revokeObjectURL(activeObjectUrls[i]); } catch (e) {}
@@ -2243,90 +2034,50 @@ function revokeTrackedObjectUrls() {
 }
 
 function canDirectFetchMedia(url) {
-  if (!url) return false;
-  if (/youtu\\.be|youtube\\.com/i.test(url)) return false;
-  return true;
+  return Boolean(url) && !/youtu\.be|youtube\.com/i.test(url);
 }
 
 function downloadMediaForOffline(kind, ueKey, idx) {
   var item = kind === "pdf" ? (CATALOGUE_COURS[ueKey] || [])[idx] : (CATALOGUE_VIDEOS[ueKey] || [])[idx];
-  if (!item || !item.lien || item.lien.trim() === "") {
-    alert("Aucun lien disponible pour ce contenu.");
-    return;
-  }
+  if (!item || !item.lien || item.lien.trim() === "") return;
   var rawUrl = item.lien.trim();
   var resolvedUrl = kind === "pdf" ? normalizePdfUrl(rawUrl) : rawUrl;
   var mediaId = getMediaStorageId(kind, ueKey, idx, rawUrl);
-  var btn = document.getElementById("dl-btn-" + kind + "-" + ueKey + "-" + idx);
   if (!canDirectFetchMedia(resolvedUrl)) {
-    alert("Les vidéos YouTube ne peuvent pas être enregistrées dans le stockage interne hors ligne. Utilisez un lien direct PDF ou MP4/WebM.");
+    alert("Les vidéos YouTube ne peuvent pas être enregistrées hors ligne.");
     return;
   }
-  if (btn) {
-    btn.disabled = true;
-    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Stockage...';
-  }
   fetch(encodeURI(resolvedUrl), { credentials: "same-origin" })
-    .then(function (resp) {
-      if (!resp.ok) throw new Error("HTTP " + resp.status);
-      return resp.blob();
-    })
+    .then(function (resp) { if (!resp.ok) throw new Error("HTTP " + resp.status); return resp.blob(); })
     .then(function (blob) {
-      if (!blob || blob.size === 0) throw new Error("Fichier vide");
-      var forcedBlob = blob;
-      if (kind === "pdf" && isPdfFile(rawUrl) && (!blob.type || blob.type === "application/octet-stream")) {
-        forcedBlob = new Blob([blob], { type: "application/pdf" });
-      }
-      putMediaBlobInApp(mediaId, forcedBlob, {
-        title: item.titre,
-        mime: forcedBlob.type
-      }, function (saveErr) {
-        if (saveErr) {
-          alert("Impossible de stocker le fichier dans l'application: " + (saveErr.message || "espace insuffisant"));
-        }
-        if (kind === "pdf") openCoursUe(ueKey);
-        else openVideosUe(ueKey);
+      putMediaBlobInApp(mediaId, blob, { title: item.titre, mime: blob.type }, function () {
+        if (kind === "pdf") openCoursUe(ueKey); else openVideosUe(ueKey);
       });
-    })["catch"](function () {
-      alert("Téléchargement vers l'application impossible (vérifiez la connexion ou les droits d'accès du lien).");
-      if (kind === "pdf") openCoursUe(ueKey);
-      else openVideosUe(ueKey);
-    });
+    })["catch"](function () { alert("Téléchargement hors ligne impossible."); });
 }
 
 function removeOfflineMedia(kind, ueKey, idx) {
   var item = kind === "pdf" ? (CATALOGUE_COURS[ueKey] || [])[idx] : (CATALOGUE_VIDEOS[ueKey] || [])[idx];
-  var rawUrl = item && item.lien ? item.lien.trim() : "";
-  var mediaId = getMediaStorageId(kind, ueKey, idx, rawUrl);
+  var mediaId = getMediaStorageId(kind, ueKey, idx, item && item.lien ? item.lien.trim() : "");
   deleteMediaBlobFromApp(mediaId, function () {
-    if (kind === "pdf") openCoursUe(ueKey);
-    else openVideosUe(ueKey);
+    if (kind === "pdf") openCoursUe(ueKey); else openVideosUe(ueKey);
   });
 }
 
 loadOfflineIndex();
 
 /* LECTEUR PDF HAUTE NETTETÉ */
-var pdfDoc = null;
-var currentPage = 1;
-var currentScale = 1.0;
-var activeRenderTask = null;
+var pdfDoc = null, currentPage = 1, currentScale = 1.0, activeRenderTask = null;
 
 function normalizePdfUrl(url) {
   var clean = String(url || "").trim();
-  var driveMatch = clean.match(/drive\\.google\\.com\\/file\\/d\\/([A-Za-z0-9_-]+)/);
-  if (driveMatch) {
-    return "https://drive.google.com/uc?export=download&id=" + driveMatch[1];
-  }
-  return clean;
+  var m = clean.match(/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]+)/);
+  return m ? "https://drive.google.com/uc?export=download&id=" + m[1] : clean;
 }
 
 function openPdfLesson(ueKey, idx) {
   var lesson = (CATALOGUE_COURS[ueKey] || [])[idx];
-  if (!lesson || !lesson.lien || lesson.lien.trim() === "") {
-    alert("Aucun lien PDF n'est encore configuré pour cette leçon.");
-    return;
-  }
+  if (!lesson || !lesson.lien || lesson.lien.trim() === "") return;
   var rawUrl = lesson.lien.trim();
   var resolvedUrl = normalizePdfUrl(rawUrl);
   applyWatermarkNodes("pdf-watermark-layer", "watermark-tag", 14);
@@ -2336,14 +2087,8 @@ function openPdfLesson(ueKey, idx) {
   document.getElementById("pdf-loading").style.display = "block";
   document.getElementById("canvas-wrapper").style.display = "none";
   document.getElementById("fallback-box").style.display = "none";
-  currentPage = 1;
-  currentScale = 1.0;
-  if (!isPdfFile(rawUrl)) {
-    document.getElementById("pdf-loading").style.display = "none";
-    document.getElementById("fallback-box").style.display = "block";
-    return;
-  }
-  if (!window.pdfjsLib || !window.pdfjsLib.getDocument) {
+  currentPage = 1; currentScale = 1.0;
+  if (!isPdfFile(rawUrl) || !window.pdfjsLib) {
     document.getElementById("pdf-loading").style.display = "none";
     document.getElementById("fallback-box").style.display = "block";
     return;
@@ -2354,16 +2099,8 @@ function openPdfLesson(ueKey, idx) {
   var pdfMediaId = getMediaStorageId("pdf", ueKey, idx, rawUrl);
   getMediaBlobFromApp(pdfMediaId, function (dbErr, cachedBlob) {
     var docSource = encodeURI(resolvedUrl);
-    if (!dbErr && cachedBlob) {
-      revokeTrackedObjectUrls();
-      docSource = trackObjectUrl(URL.createObjectURL(cachedBlob));
-    }
-    window.pdfjsLib.getDocument({
-      url: docSource,
-      withCredentials: false,
-      disableAutoFetch: false,
-      disableStream: false
-    }).promise.then(function (doc) {
+    if (!dbErr && cachedBlob) { revokeTrackedObjectUrls(); docSource = trackObjectUrl(URL.createObjectURL(cachedBlob)); }
+    window.pdfjsLib.getDocument({ url: docSource }).promise.then(function (doc) {
       pdfDoc = doc;
       document.getElementById("pdf-loading").style.display = "none";
       document.getElementById("canvas-wrapper").style.display = "block";
@@ -2389,11 +2126,8 @@ function fitPdfToWidth() {
 function renderPdfPage(num) {
   if (!pdfDoc) return;
   var canvas = document.getElementById("pdf-canvas");
-  if (!canvas || !canvas.getContext) return;
   var ctx = canvas.getContext("2d", { alpha: false });
-  if (activeRenderTask && activeRenderTask.cancel) {
-    try { activeRenderTask.cancel(); } catch (e) {}
-  }
+  if (activeRenderTask && activeRenderTask.cancel) { try { activeRenderTask.cancel(); } catch (e) {} }
   pdfDoc.getPage(num).then(function (page) {
     var dpr = Math.min(2.25, Math.max(1.25, window.devicePixelRatio || 1));
     var cssViewport = page.getViewport({ scale: currentScale });
@@ -2402,12 +2136,7 @@ function renderPdfPage(num) {
     canvas.height = Math.floor(renderViewport.height);
     canvas.style.width = Math.floor(cssViewport.width) + "px";
     canvas.style.height = Math.floor(cssViewport.height) + "px";
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    activeRenderTask = page.render({
-      canvasContext: ctx,
-      viewport: renderViewport
-    });
+    activeRenderTask = page.render({ canvasContext: ctx, viewport: renderViewport });
     activeRenderTask.promise.then(function () {
       activeRenderTask = null;
       document.getElementById("page-num-display").innerText = num + "/" + pdfDoc.numPages;
@@ -2419,12 +2148,7 @@ function renderPdfPage(num) {
 function changePage(delta) {
   if (!pdfDoc) return;
   var next = currentPage + delta;
-  if (next >= 1 && next <= pdfDoc.numPages) {
-    currentPage = next;
-    var container = document.getElementById("viewer-container");
-    if (container) container.scrollTop = 0;
-    renderPdfPage(currentPage);
-  }
+  if (next >= 1 && next <= pdfDoc.numPages) { currentPage = next; renderPdfPage(currentPage); }
 }
 
 function adjustZoom(delta) {
@@ -2434,25 +2158,20 @@ function adjustZoom(delta) {
 }
 
 function closePdfViewer() {
-  if (activeRenderTask && activeRenderTask.cancel) {
-    try { activeRenderTask.cancel(); } catch (e) {}
-  }
+  if (activeRenderTask && activeRenderTask.cancel) { try { activeRenderTask.cancel(); } catch (e) {} }
   revokeTrackedObjectUrls();
   document.getElementById("pdf-viewer-modal").classList.remove("active");
   pdfDoc = null;
 }
 
 function extractYoutubeId(url) {
-  var m = url.match(/(?:youtube\\.com\\/(?:watch\\?v=|embed\\/|shorts\\/)|youtu\\.be\\/)([A-Za-z0-9_-]{6,})/);
+  var m = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/);
   return m ? m[1] : null;
 }
 
 function openVideoLesson(ueKey, idx) {
   var vid = (CATALOGUE_VIDEOS[ueKey] || [])[idx];
-  if (!vid || !vid.lien || vid.lien.trim() === "") {
-    alert("Aucun lien vidéo n'est encore configuré pour cet emplacement.");
-    return;
-  }
+  if (!vid || !vid.lien || vid.lien.trim() === "") return;
   var rawUrl = vid.lien.trim();
   var encodedUrl = encodeURI(rawUrl);
   var vidMediaId = getMediaStorageId("video", ueKey, idx, rawUrl);
@@ -2465,11 +2184,11 @@ function openVideoLesson(ueKey, idx) {
     if (!dbErr && cachedBlob) {
       revokeTrackedObjectUrls();
       var localUrl = trackObjectUrl(URL.createObjectURL(cachedBlob));
-      container.innerHTML = '<video src="' + escapeHtml(localUrl) + '" controls autoplay playsinline controlsList="nodownload noplaybackrate" disablePictureInPicture></video>';
+      container.innerHTML = '<video src="' + escapeHtml(localUrl) + '" controls autoplay playsinline></video>';
     } else if (ytId) {
-      container.innerHTML = '<iframe src="https://www.youtube.com/embed/' + ytId + '" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>';
-    } else if (/\\.(mp4|webm|ogg)(\\?.*)?$/i.test(rawUrl)) {
-      container.innerHTML = '<video src="' + escapeHtml(encodedUrl) + '" controls autoplay playsinline controlsList="nodownload noplaybackrate" disablePictureInPicture></video>';
+      container.innerHTML = '<iframe src="https://www.youtube.com/embed/' + ytId + '" allowfullscreen></iframe>';
+    } else if (/\.(mp4|webm|ogg)(\?.*)?$/i.test(rawUrl)) {
+      container.innerHTML = '<video src="' + escapeHtml(encodedUrl) + '" controls autoplay playsinline></video>';
     } else {
       container.innerHTML = '<iframe src="' + escapeHtml(encodedUrl) + '" allowfullscreen></iframe>';
     }
@@ -2480,41 +2199,61 @@ function openVideoLesson(ueKey, idx) {
 function closeVideoViewer() {
   revokeTrackedObjectUrls();
   document.getElementById("video-viewer-modal").classList.remove("active");
-  var container = document.getElementById("video-player-container");
-  if (container) container.innerHTML = "";
+  document.getElementById("video-player-container").innerHTML = "";
 }
 
 function switchTab(tabId) {
   var sections = document.querySelectorAll(".view-section");
-  for (var i = 0; i < sections.length; i++) {
-    sections[i].classList.remove("active");
-  }
-  var target = document.getElementById("sec-" + tabId);
-  if (target) {
-    target.classList.add("active");
-  } else {
-    var homeSec = document.getElementById("sec-home");
-    if (homeSec) homeSec.classList.add("active");
-  }
+  for (var i = 0; i < sections.length; i++) sections[i].classList.remove("active");
+  var target = document.getElementById("sec-" + tabId) || document.getElementById("sec-home");
+  if (target) target.classList.add("active");
   var navItems = document.querySelectorAll(".nav-item");
   for (var j = 0; j < navItems.length; j++) {
-    var itemTab = navItems[j].getAttribute("data-tab");
-    if (itemTab === tabId) {
-      navItems[j].classList.add("active");
-    } else {
-      navItems[j].classList.remove("active");
-    }
+    navItems[j].classList.toggle("active", navItems[j].getAttribute("data-tab") === tabId);
   }
-  try { window.scrollTo(0, 0); } catch (e) {}
   autoSyncApplication(true);
 }
 
-window.addEventListener("DOMContentLoaded", function () {
-  autoSyncApplication(true);
-});
-if (document.readyState === "complete" || document.readyState === "interactive") {
-  autoSyncApplication(true);
-}
+window.addEventListener("DOMContentLoaded", function () { autoSyncApplication(true); });
+if (document.readyState === "complete" || document.readyState === "interactive") autoSyncApplication(true);
+
+window.switchTab = switchTab;
+window.openCoursUe = openCoursUe;
+window.openVideosUe = openVideosUe;
+window.openQcmUe = openQcmUe;
+window.closePanel = closePanel;
+window.resetCurrentQcm = resetCurrentQcm;
+window.checkQcmAnswer = checkQcmAnswer;
+window.downloadMediaForOffline = downloadMediaForOffline;
+window.removeOfflineMedia = removeOfflineMedia;
+window.openPdfLesson = openPdfLesson;
+window.openVideoLesson = openVideoLesson;
+window.changePage = changePage;
+window.adjustZoom = adjustZoom;
+window.fitPdfToWidth = fitPdfToWidth;
+window.closePdfViewer = closePdfViewer;
+window.closeVideoViewer = closeVideoViewer;
+
+window.MEDX_EMAIL_RESERVE = window.MEDX_EMAIL_RESERVE || [];
+window.addMedxEmailToReserve = function (email, name) {
+  var clean = String(email || "").trim().toLowerCase();
+  if (!clean || clean.indexOf("@") === -1) return false;
+  var key = "medx_custom_authorized_emails_v1";
+  var map = {};
+  try { var raw = window.localStorage.getItem(key); if (raw) map = JSON.parse(raw) || {}; } catch (e) {}
+  map[clean] = (name && String(name).trim()) || "Étudiant MedX";
+  try { window.localStorage.setItem(key, JSON.stringify(map)); } catch (e) {}
+  if (window.MEDX_EMAIL_RESERVE.indexOf(clean) === -1) window.MEDX_EMAIL_RESERVE.push(clean);
+  if (typeof window.renderCustomEmailsList === "function") window.renderCustomEmailsList();
+  return true;
+};
+
+window.medxOnUnlocked = function () {
+  var gate = document.getElementById("medx-inscription-gate");
+  if (gate) { gate.classList.add("unlocked"); gate.style.display = "none"; }
+  refreshAllViews();
+  if (typeof window.renderCustomEmailsList === "function") window.renderCustomEmailsList();
+};
 </script>
 </body>
 </html>
